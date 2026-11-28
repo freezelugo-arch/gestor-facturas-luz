@@ -190,31 +190,52 @@ with st.sidebar:
     )
     if archivos_subidos:
         st.caption("🔍 Facturas cargadas listas para comprobación.")
+        st.info("👉 Revisa la comprobación en la pantalla principal.")
 
     if facturas:
         st.caption(f"📁 **Total en BD:** `{len(facturas)} facturas registradas`")
 
-# Subida rápida también disponible cuando no hay facturas en BD
+# Facturas descartadas por el usuario en esta sesión
+if "facturas_descartadas" not in st.session_state:
+    st.session_state["facturas_descartadas"] = set()
+
+# Subida disponible desde la pantalla principal
 archivos_main = []
-if not facturas:
-    st.info("👈 Comienza subiendo tu factura en PDF desde el menú lateral izquierdo o desde aquí.")
+if facturas:
+    with st.expander("📥 ¿Quieres subir una nueva factura de Naturgy? Haz clic aquí", expanded=False):
+        archivos_main = st.file_uploader(
+            "Arrastra o selecciona tus facturas PDF de Naturgy aquí:",
+            type=["pdf"],
+            accept_multiple_files=True,
+            key="uploader_pantalla_principal",
+        )
+else:
+    st.info("👈 Comienza subiendo tu factura en PDF desde el menú lateral izquierdo o desde aquí abajo.")
     archivos_main = st.file_uploader(
-        "Arrastra o selecciona tu factura PDF de Naturgy aquí:",
+        "Arrastra o selecciona tu factura PDF de Naturgy aquí para comenzar:",
         type=["pdf"],
         accept_multiple_files=True,
         key="uploader_sin_facturas",
     )
-    if not archivos_main:
-        st.markdown("""
-        ### ¿Qué podrás ver aquí?
-        * **Resumen mensual:** Importe total, desglose de costes y coste medio por día y por kWh.
-        * **Hábitos de consumo:** Cuánta energía consumes en horario Valle (el más económico) vs Llano y Punta.
-        * **Diagnóstico de potencia:** Comprueba si estás pagando por potencia de más o si te conviene no tocarla.
-        * **Histórico acumulado:** Si subes varias facturas, verás la evolución del gasto mes a mes.
-        """)
-        st.stop()
 
-archivos_a_procesar = list(archivos_subidos or []) + list(archivos_main or [])
+todos_cargados = list(archivos_subidos or []) + list(archivos_main or [])
+
+# Si el usuario vació los selectores de archivos, limpiamos la lista de descartadas
+if not todos_cargados and st.session_state["facturas_descartadas"]:
+    st.session_state["facturas_descartadas"].clear()
+
+archivos_a_procesar = [a for a in todos_cargados if a.name not in st.session_state["facturas_descartadas"]]
+
+# Si no hay facturas en BD y no hay ningún archivo para procesar, mostramos la guía y detenemos
+if not facturas and not archivos_a_procesar:
+    st.markdown("""
+    ### ¿Qué podrás ver aquí?
+    * **Resumen mensual:** Importe total, desglose de costes y coste medio por día y por kWh.
+    * **Hábitos de consumo:** Cuánta energía consumes en horario Valle (el más económico) vs Llano y Punta.
+    * **Diagnóstico de potencia:** Comprueba si estás pagando por potencia de más o si te conviene no tocarla.
+    * **Histórico acumulado:** Si subes varias facturas, verás la evolución del gasto mes a mes.
+    """)
+    st.stop()
 
 # ================= REVISIÓN PREVIA: PDF + FORMULARIO COMPACTO EN HORIZONTAL =================
 if archivos_a_procesar:
@@ -333,18 +354,43 @@ if archivos_a_procesar:
 
                     # Fila 5: Otros conceptos e importes finales en una sola línea (6 columnas)
                     r5_1, r5_2, r5_3, r5_4, r5_5, r5_6 = st.columns(6)
-                    bono_val = r5_1.number_input("Bono Social (€)", value=float(f_preview.bono_social_eur), format="%.2f")
+                    bono_val = r5_1.number_input(
+                        "Bono Social (€)",
+                        value=float(f_preview.bono_social_eur),
+                        format="%.6f",
+                        step=0.000001,
+                    )
                     imp_el_val = r5_2.number_input("Imp. Elec. (€)", value=float(f_preview.impuesto_electricidad_eur), format="%.2f")
-                    alq_val = r5_3.number_input("Alquiler (€)", value=float(f_preview.alquiler_contador_eur), format="%.2f")
+                    alq_val = r5_3.number_input(
+                        "Alquiler (€)",
+                        value=float(f_preview.alquiler_contador_eur),
+                        format="%.6f",
+                        step=0.000001,
+                    )
                     base_val = r5_4.number_input("Base Imp. (€)", value=float(f_preview.base_imponible_eur), format="%.2f")
                     iva_val = r5_5.number_input("IVA (€)", value=float(f_preview.iva_eur), format="%.2f")
                     tot_fac_val = r5_6.number_input("TOTAL (€)", value=float(f_preview.total_factura_eur), format="%.2f")
 
-                    guardar_btn = st.form_submit_button(
-                        "✅ Confirmar y Guardar en Base de Datos",
-                        type="primary",
-                        use_container_width=True,
-                    )
+                    col_guardar, col_cancelar = st.columns([1.2, 1])
+                    with col_guardar:
+                        guardar_btn = st.form_submit_button(
+                            "✅ Confirmar y Guardar en Base de Datos",
+                            type="primary",
+                            use_container_width=True,
+                        )
+                    with col_cancelar:
+                        cancelar_btn = st.form_submit_button(
+                            "❌ Descartar Factura (No Guardar)",
+                            type="secondary",
+                            use_container_width=True,
+                        )
+
+                    if cancelar_btn:
+                        st.session_state["facturas_descartadas"].add(archivo.name)
+                        if cache_key in st.session_state:
+                            del st.session_state[cache_key]
+                        st.warning(f"Factura `{archivo.name}` descartada. No se ha guardado en la base de datos.")
+                        st.rerun()
 
                     if guardar_btn:
                         tot_kwh_calc = round(float(p_kwh) + float(l_kwh) + float(v_kwh), 2)
@@ -417,6 +463,15 @@ if archivos_a_procesar:
                             st.rerun()
                         else:
                             st.error("Error al guardar en Supabase. Revisa `.env` y la conexión.")
+
+if not archivos_a_procesar and st.session_state.get("facturas_descartadas"):
+    col_desc1, col_desc2 = st.columns([3, 1])
+    with col_desc1:
+        st.info(f"ℹ️ Has descartado {len(st.session_state['facturas_descartadas'])} factura/s en esta sesión.")
+    with col_desc2:
+        if st.button("🔄 Recuperar descartadas", key="btn_recuperar_descartadas"):
+            st.session_state["facturas_descartadas"].clear()
+            st.rerun()
 
 if not factura_sel:
     st.stop()

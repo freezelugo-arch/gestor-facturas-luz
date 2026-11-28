@@ -2,6 +2,7 @@ streamlit
 pandas
 plotly
 pdfplumber
+pypdfium2
 pydantic
 supabase
 python-dotenv
